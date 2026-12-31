@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Invoice reporting</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #f0f3f7;
+      --surface: #fff;
+      --ink: #182336;
+      --muted: #53627a;
+      --line: #d9e0ea;
+      --accent: #244ba8;
+      --button-text: #fff;
+      --paid: #15715a;
+      --open: #2354a7;
+      --overdue: #9b3428;
+      --track: #e7edf5;
+      --radius: .85rem;
+      font: 100%/1.5 system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #121925;
+        --surface: #1b2535;
+        --ink: #edf2ff;
+        --muted: #b1bfd5;
+        --line: #35445c;
+        --accent: #adcbff;
+        --button-text: #14223a;
+        --paid: #79d6b6;
+        --open: #a8c6ff;
+        --overdue: #ffac9f;
+        --track: #2d3a50;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--ink); }
+    main { max-width: 76rem; padding: clamp(1rem, 4vw, 3rem); margin: auto; }
+    h1, h2, p, dl, dd { margin: 0; }
+    h1 { font-size: clamp(2rem, 5vw, 3.4rem); line-height: 1.1; letter-spacing: -.045em; }
+    h2 { font-size: 1.15rem; }
+    header, .toolbar, .client-caption { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+    header, .toolbar { flex-wrap: wrap; }
+    .demo { color: var(--accent); font-weight: 700; margin-bottom: .35rem; }
+    .context, .muted { color: var(--muted); }
+    .context { margin-top: .55rem; }
+    .panel, .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+    .panel { padding: clamp(1rem, 3vw, 1.5rem); margin-top: 1rem; min-width: 0; }
+    .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; margin-top: 1.5rem; }
+    .kpi { padding: clamp(.8rem, 2vw, 1.2rem); }
+    .kpi dt { color: var(--muted); font-weight: 600; }
+    .kpi dd { font-size: clamp(1.12rem, 3vw, 1.95rem); font-weight: 720; overflow-wrap: anywhere; }
+    .kpi.overdue dd, .error { color: var(--overdue); }
+    .overview { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 1rem; }
+    .legend { display: flex; gap: 1rem; margin: .55rem 0 .9rem; color: var(--muted); font-size: .875rem; }
+    .legend span::before { display: inline-block; content: ""; width: .7rem; height: .7rem; border-radius: .15rem; margin-right: .35rem; }
+    .legend .paid::before, .bar .paid { background: var(--paid); }
+    .legend .open::before, .bar .open { background: var(--open); }
+    .client { margin-top: .75rem; }
+    .client-caption { overflow-wrap: anywhere; font-size: .9rem; }
+    .client-caption strong { white-space: nowrap; }
+    .bar { display: flex; background: var(--track); border-radius: 1rem; height: .65rem; overflow: hidden; margin-top: .35rem; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; margin: .7rem 0; }
+    .wide { grid-column: 1 / -1; }
+    label { display: grid; gap: .25rem; font-size: .875rem; font-weight: 600; min-width: 0; }
+    button, input, select, .button { font: inherit; border-radius: .45rem; min-height: 2.5rem; }
+    input, select { width: 100%; padding: .4rem .55rem; border: 1px solid var(--line); color: var(--ink); background: var(--page); }
+    .button { display: inline-flex; align-items: center; padding: .45rem .85rem; border: 1px solid var(--accent); color: var(--accent); font-weight: 700; text-decoration: none; }
+    button.button { cursor: pointer; background: var(--accent); color: var(--button-text); }
+    button:disabled { opacity: .65; cursor: wait; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #form-error, #form-status { font-size: .875rem; margin-top: .35rem; }
+    #report-error { margin-top: .6rem; }
+    .filters { display: flex; gap: .6rem; flex-wrap: wrap; }
+    .table-wrap { overflow-x: auto; margin-top: .8rem; }
+    table { border-collapse: collapse; width: 100%; text-align: left; font-size: .9rem; }
+    th, td { border-bottom: 1px solid var(--line); padding: .65rem .5rem; }
+    th { color: var(--muted); }
+    td { overflow-wrap: anywhere; }
+    td:nth-child(n+3) { white-space: nowrap; }
+    th:last-child, td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+    .status { font-weight: 650; }
+    .status.paid { color: var(--paid); }
+    .status.open { color: var(--open); }
+    .status.overdue { color: var(--overdue); }
+    .status.void { color: var(--muted); }
+    #invoice-count { margin-top: .65rem; font-size: .875rem; }
+    @media (max-width: 48rem) {
+      .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .overview { grid-template-columns: 1fr; gap: 0; }
+    }
+    @media (max-width: 28rem) {
+      .form-grid { grid-template-columns: 1fr; }
+      .filters { width: 100%; }
+      .filters label { flex: 1 1 8rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="demo">Synthetic Demo Data</p>
+        <h1>Invoice reporting</h1>
+        <p class="context">As of Dec 31, 2026 · Amounts in USD</p>
+      </div>
+      <a class="button" href="/api/export.csv" download>Export CSV</a>
+    </header>
+    <p id="report-error" class="error" role="alert"></p>
+
+    <dl class="kpis" aria-label="Invoice totals">
+      <div class="kpi"><dt>Paid</dt><dd id="paid_cents">—</dd></div>
+      <div class="kpi"><dt>Open</dt><dd id="open_cents">—</dd></div>
+      <div class="kpi overdue"><dt>Overdue</dt><dd id="overdue_cents">—</dd></div>
+      <div class="kpi"><dt>Void</dt><dd id="void_count">—</dd></div>
+    </dl>
+
+    <div class="overview">
+      <section class="panel">
+        <h2>Revenue by client</h2>
+        <p class="legend"><span class="paid">Paid</span><span class="open">Open</span></p>
+        <div id="clients"></div>
+      </section>
+      <section class="panel">
+        <h2>Add invoice</h2>
+        <form id="invoice-form" novalidate>
+          <div class="form-grid">
+            <label>Invoice ID <input name="id" required></label>
+            <label>Client <input name="client" required></label>
+            <label>Amount (USD) <input name="amount" inputmode="decimal" required placeholder="0.00"></label>
+            <label>Status
+              <select name="status">
+                <option value="open">Open</option>
+                <option value="paid">Paid</option>
+                <option value="void">Void</option>
+              </select>
+            </label>
+            <label class="wide">Due date <input type="date" name="due_date" required></label>
+          </div>
+          <button class="button" type="submit">Add invoice</button>
+          <p id="form-error" class="error" role="alert"></p>
+          <p id="form-status" class="muted" role="status"></p>
+        </form>
+      </section>
+    </div>
+
+    <section class="panel">
+      <div class="toolbar">
+        <h2>Invoices</h2>
+        <div class="filters">
+          <label>Search <input id="search" type="search" placeholder="Invoice ID or client"></label>
+          <label>Status
+            <select id="filter">
+              <option value="">All statuses</option>
+              <option value="paid">Paid</option>
+              <option value="open">Open (including overdue)</option>
+              <option value="overdue">Overdue</option>
+              <option value="void">Void</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="table-wrap" role="region" aria-label="Invoice table" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">Invoice ID</th><th scope="col">Client</th><th scope="col">Status</th><th scope="col">Due date</th><th scope="col">Amount</th></tr></thead>
+          <tbody id="invoice-rows"></tbody>
+        </table>
+      </div>
+      <p id="invoice-count" class="muted" role="status">Loading invoices…</p>
+    </section>
+  </main>
+
+  <script>
+    const get = (id) => document.getElementById(id);
+    const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+    const money = (cents) => currency.format(cents / 100);
+    const labels = { paid: "Paid", open: "Open", void: "Void", overdue: "Overdue" };
+    let invoices = [];
+
+    function renderInvoices() {
+      const query = get("search").value.trim().toLowerCase();
+      const status = get("filter").value;
+      const matches = invoices.filter((invoice) => {
+        const matchesStatus = !status || invoice.status === status ||
+          (status === "overdue" && invoice.is_overdue);
+        const matchesQuery = [invoice.id, invoice.client].some(
+          (value) => (value ?? "").toLowerCase().includes(query)
+        );
+        return matchesStatus && matchesQuery;
+      });
+      const fragment = document.createDocumentFragment();
+      for (const invoice of matches) {
+        const row = document.createElement("tr");
+        const state = invoice.is_overdue ? "overdue" : invoice.status;
+        for (const value of [invoice.id, invoice.client, labels[state], invoice.due_date, money(invoice.amount_cents)]) {
+          row.insertCell().textContent = value ?? "—";
+        }
+        row.cells[2].classList.add("status", state);
+        fragment.append(row);
+      }
+      get("invoice-rows").replaceChildren(fragment);
+      get("invoice-count").textContent = matches.length
+        ? `Showing ${matches.length} of ${invoices.length} invoices`
+        : "No invoices match the current filters.";
+    }
+
+    function renderClients(clients) {
+      const maximum = clients.reduce((largest, client) => Math.max(largest, client.total_cents), 1);
+      const fragment = document.createDocumentFragment();
+      for (const client of clients) {
+        const group = document.createElement("div");
+        group.className = "client";
+        const caption = document.createElement("div");
+        caption.className = "client-caption";
+        const name = document.createElement("span");
+        name.textContent = client.client;
+        const total = document.createElement("strong");
+        total.textContent = money(client.total_cents);
+        caption.append(name, total);
+        const bar = document.createElement("div");
+        bar.className = "bar";
+        bar.setAttribute("role", "img");
+        bar.setAttribute("aria-label", `Paid ${money(client.paid_cents)}, open ${money(client.open_cents)}`);
+        bar.title = bar.getAttribute("aria-label");
+        for (const status of ["paid", "open"]) {
+          const segment = document.createElement("span");
+          segment.className = status;
+          segment.style.width = `${client[status + "_cents"] / maximum * 100}%`;
+          bar.append(segment);
+        }
+        group.append(caption, bar);
+        fragment.append(group);
+      }
+      get("clients").replaceChildren(fragment);
+    }
+
+    async function loadReport() {
+      try {
+        const response = await fetch("/api/report");
+        if (!response.ok) throw new Error();
+        const report = await response.json();
+        for (const key of ["paid_cents", "open_cents", "overdue_cents"]) {
+          get(key).textContent = money(report.summary[key]);
+        }
+        get("void_count").textContent = report.summary.void_count;
+        invoices = report.invoices;
+        renderClients(report.by_client);
+        renderInvoices();
+        get("report-error").textContent = "";
+      } catch {
+        get("report-error").textContent = "Could not load the report. Reload the page to try again.";
+        get("invoice-count").textContent = "";
+      }
+    }
+
+    get("search").addEventListener("input", renderInvoices);
+    get("filter").addEventListener("change", renderInvoices);
+
+    const form = get("invoice-form");
+    const submit = form.querySelector("button");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      get("form-error").textContent = "";
+      get("form-status").textContent = "";
+      const data = new FormData(form);
+      const id = data.get("id").trim();
+      const client = data.get("client").trim();
+      const amount = data.get("amount").trim();
+      const dueDate = data.get("due_date");
+      const [dollars, fraction = ""] = amount.split(".");
+      const cents = Number(dollars + fraction.padEnd(2, "0"));
+      const problems = [
+        [!id, "id", "Enter an invoice ID."],
+        [!client, "client", "Enter a client name."],
+        [!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isSafeInteger(cents),
+          "amount", "Enter a non-negative USD amount with up to two decimal places."],
+        [!dueDate, "due_date", "Enter a due date."]
+      ];
+      const problem = problems.find(([invalid]) => invalid);
+      if (problem) {
+        get("form-error").textContent = problem[2];
+        form.elements[problem[1]].focus();
+        return;
+      }
+      submit.disabled = true;
+      try {
+        const response = await fetch("/api/invoices", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id, client, amount_cents: cents, status: data.get("status"), due_date: dueDate
+          })
+        });
+        const result = await response.json();
+        if (response.status === 400) {
+          get("form-error").textContent = result.error;
+        } else if (response.status === 201) {
+          form.reset();
+          get("form-status").textContent = "Invoice added.";
+          await loadReport();
+        } else {
+          throw new Error();
+        }
+      } catch {
+        get("form-error").textContent = "Could not confirm the invoice was saved. Reload to check.";
+      } finally {
+        submit.disabled = false;
+      }
+    });
+    loadReport();
+  </script>
+</body>
+</html>

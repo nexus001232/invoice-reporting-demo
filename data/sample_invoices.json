@@ -1,0 +1,10 @@
+[
+  {"id": "DEMO-001", "client": "Acme Test Co", "amount_cents": 125000, "status": "paid", "due_date": "2026-11-30"},
+  {"id": "DEMO-002", "client": "Acme Test Co", "amount_cents": 84000, "status": "open", "due_date": "2026-12-15"},
+  {"id": "DEMO-003", "client": "Acme Test Co", "amount_cents": 35000, "status": "open", "due_date": "2027-01-15"},
+  {"id": "DEMO-004", "client": "Northwind Demo", "amount_cents": 215000, "status": "paid", "due_date": "2026-12-01"},
+  {"id": "DEMO-005", "client": "Northwind Demo", "amount_cents": 97000, "status": "open", "due_date": "2027-01-22"},
+  {"id": "DEMO-006", "client": "Northwind Demo", "amount_cents": 26000, "status": "void", "due_date": "2026-12-10"},
+  {"id": "DEMO-007", "client": "Globex Sample", "amount_cents": 163000, "status": "paid", "due_date": "2026-12-09"},
+  {"id": "DEMO-008", "client": "Globex Sample", "amount_cents": 58000, "status": "open", "due_date": "2026-12-20"}
+]
