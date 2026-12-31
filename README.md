@@ -17,11 +17,14 @@ This prototype demonstrates how a **clean, auditable, zero-dependency internal t
 Requires **Python 3.10+** (zero third-party packages).
 
 ```sh
-# 1. Run all automated regression tests
-python3 -B -m unittest discover -s tests -v
+# 1. Run deterministic verifier (unit tests + static security + UI CSS checks)
+python3 -B scripts/verify_commercial.py
 
-# 2. Launch the loopback demo server (default http://127.0.0.1:8090)
+# 2. Launch the loopback demo server (in-memory synthetic demo data)
 python3 -B -m src.server --port 8090
+
+# 3. Optional: launch with local SQLite persistence (survives restarts)
+python3 -B -m src.server --port 8090 --db ./local-invoices.sqlite3
 ```
 
 Open `http://127.0.0.1:8090` in a browser. See [DEMO_GUIDE.md](DEMO_GUIDE.md) for the step-by-step walkthrough.
@@ -36,6 +39,7 @@ Open `http://127.0.0.1:8090` in a browser. See [DEMO_GUIDE.md](DEMO_GUIDE.md) fo
 
 ## Honest Limitations (Demo Scope)
 
-- **Synthetic data & in-memory writes only:** Loads 8 fictional invoices from `data/sample_invoices.json`; restarting the server resets added rows. No database persistence yet.
-- **No user authentication:** Intended strictly for single-user loopback demonstration; production multi-user deployment requires session auth, TLS termination, and durable storage (e.g., PostgreSQL).
+- **Optional local SQLite persistence (`--db <path>`):** Default mode uses 8 fictional in-memory invoices for zero-residue demos; passing `--db` enables WAL-mode SQLite persistence with atomic transactions.
+- **Atomic CSV bulk import (`POST /api/import.csv`):** Validates all rows before inserting (zero partial writes on error, exact row-number error messages, safe formula-prefix round-tripping).
+- **No user authentication:** Intended strictly for single-user loopback use; multi-user deployment requires session auth and TLS termination.
 - **Fixed reporting cutoff (`2026-12-31`):** Configurable in `build_report(rows, as_of=...)`, fixed in the demo UI for deterministic walkthroughs.

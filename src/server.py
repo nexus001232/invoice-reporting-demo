@@ -1,17 +1,26 @@
-"""Serve the invoice dashboard and its in-memory API over loopback."""
+"""Serve the invoice dashboard and its API over loopback (in-memory or optional SQLite)."""
 
 import argparse
 import json
+import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 
-from src.invoices import INVOICE_FIELDS, MAX_TOTAL_CENTS, build_report, export_csv, validate_invoices
+from src.invoices import (
+    INVOICE_FIELDS,
+    MAX_TOTAL_CENTS,
+    build_report,
+    export_csv,
+    parse_csv,
+    validate_invoices,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
 MAX_BODY_BYTES = 16 * 1024
+MAX_CSV_BYTES = 64 * 1024
 MAX_INVOICES = 1_000
 REQUEST_HEADER = "X-Invoice-Request"
 CSP = (
@@ -38,7 +47,7 @@ class InvoiceHandler(BaseHTTPRequestHandler):
             return None
         return hosts[0]
 
-    def _check_write_boundary(self, host):
+    def _check_write_boundary(self, host, allowed_types):
         if self.headers.get_all(REQUEST_HEADER) != ["1"]:
             self._json(403, {"error": "Invalid request context"})
             return False
@@ -48,10 +57,35 @@ class InvoiceHandler(BaseHTTPRequestHandler):
             return False
         content_types = self.headers.get_all("Content-Type") or []
         content_type = content_types[0].split(";", 1)[0].strip().lower() if len(content_types) == 1 else ""
-        if content_type != "application/json":
-            self._json(415, {"error": "Content-Type must be application/json"})
+        if content_type not in allowed_types:
+            self._json(415, {"error": f"Content-Type must be {' or '.join(sorted(allowed_types))}"})
             return False
         return True
+
+    def _read_bounded_body(self, max_bytes):
+        lengths = self.headers.get_all("Content-Length", [])
+        if (
+            self.headers.get("Transfer-Encoding") is not None
+            or len(lengths) != 1
+            or not lengths[0].isascii()
+            or not lengths[0].isdigit()
+        ):
+            self._json(400, {"error": "A single valid Content-Length is required"})
+            return None
+        length_text = lengths[0].lstrip("0") or "0"
+        if len(length_text) > len(str(max_bytes)) or int(length_text) > max_bytes:
+            self._json(400, {"error": f"Request body exceeds {max_bytes} bytes"})
+            return None
+        length = int(length_text)
+        self.connection.settimeout(5)
+        try:
+            body = self.rfile.read(length)
+            if len(body) != length:
+                raise ValueError("Incomplete body")
+            return body
+        except (ValueError, TimeoutError):
+            self._json(400, {"error": "Incomplete or timed-out request body"})
+            return None
 
     def _send(self, status, content_type, body, *, attachment=None):
         self.send_response(status)
@@ -77,7 +111,9 @@ class InvoiceHandler(BaseHTTPRequestHandler):
         if path == "/":
             self._send(200, "text/html; charset=utf-8", self.server.index)
         elif path == "/api/report":
-            self._json(200, build_report(self.server.snapshot()))
+            report = build_report(self.server.snapshot())
+            report["storage_mode"] = self.server.storage_mode
+            self._json(200, report)
         elif path == "/api/export.csv":
             csv_bytes = export_csv(self.server.snapshot()).encode("utf-8")
             self._send(200, "text/csv; charset=utf-8", csv_bytes, attachment="invoices.csv")
@@ -88,90 +124,139 @@ class InvoiceHandler(BaseHTTPRequestHandler):
         host = self._check_host()
         if host is None:
             return
-        if self.path.partition("?")[0] != "/api/invoices":
-            self._json(404, {"error": "Route not found"})
-            return
-        if not self._check_write_boundary(host):
-            return
-
-        lengths = self.headers.get_all("Content-Length", [])
-        if (
-            self.headers.get("Transfer-Encoding") is not None
-            or len(lengths) != 1
-            or not lengths[0].isascii()
-            or not lengths[0].isdigit()
-        ):
-            self._json(400, {"error": "A single valid Content-Length is required"})
-            return
-        length_text = lengths[0].lstrip("0") or "0"
-        if len(length_text) > len(str(MAX_BODY_BYTES)) or int(length_text) > MAX_BODY_BYTES:
-            self._json(400, {"error": f"Request body exceeds {MAX_BODY_BYTES} bytes"})
-            return
-        length = int(length_text)
-
-        self.connection.settimeout(5)
-        try:
-            body = self.rfile.read(length)
-            if len(body) != length:
-                raise ValueError("Incomplete body")
-            payload = json.loads(body.decode("utf-8"))
-        except (ValueError, RecursionError, TimeoutError):
-            self._json(400, {"error": "Request body must contain a valid JSON invoice"})
-            return
-
-        if not isinstance(payload, dict):
-            self._json(400, {"error": "Invoice must be a JSON object"})
-            return
-        invoice = {field: payload[field] for field in INVOICE_FIELDS if field in payload}
-        for required in INVOICE_FIELDS:
-            if required not in invoice:
-                self._json(400, {"error": f"Missing required field: {required}"})
+        path = self.path.partition("?")[0]
+        if path == "/api/invoices":
+            if not self._check_write_boundary(host, {"application/json"}):
                 return
-        try:
-            self.server.add_invoice(invoice)
-        except ValueError as error:
-            self._json(400, {"error": str(error)})
-            return
-        self._json(201, invoice)
+            body = self._read_bounded_body(MAX_BODY_BYTES)
+            if body is None:
+                return
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except (ValueError, RecursionError):
+                self._json(400, {"error": "Request body must contain a valid JSON invoice"})
+                return
+            if not isinstance(payload, dict):
+                self._json(400, {"error": "Invoice must be a JSON object"})
+                return
+            invoice = {field: payload[field] for field in INVOICE_FIELDS if field in payload}
+            for required in INVOICE_FIELDS:
+                if required not in invoice:
+                    self._json(400, {"error": f"Missing required field: {required}"})
+                    return
+            try:
+                self.server.add_invoices([invoice])
+            except ValueError as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(201, invoice)
+        elif path == "/api/import.csv":
+            if not self._check_write_boundary(host, {"text/csv", "text/plain"}):
+                return
+            body = self._read_bounded_body(MAX_CSV_BYTES)
+            if body is None:
+                return
+            try:
+                rows = parse_csv(body.decode("utf-8"))
+                self.server.add_invoices(rows)
+            except (UnicodeDecodeError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(201, {"imported": len(rows)})
+        else:
+            self._json(404, {"error": "Route not found"})
 
 
 class InvoiceServer(ThreadingHTTPServer):
-    def __init__(self, port=8090):
+    def __init__(self, port=8090, db_path=None):
         self.index = (ROOT / "static" / "index.html").read_bytes()
-        self._rows = json.loads((ROOT / "data" / "sample_invoices.json").read_text(encoding="utf-8"))
+        self.db_path = Path(db_path) if db_path else None
+        self.storage_mode = "sqlite" if self.db_path else "in-memory"
+        self._conn = None
+        if self.db_path:
+            self._conn = self._init_sqlite(self.db_path)
+            self._rows = self._load_sqlite_rows()
+        else:
+            self._rows = json.loads((ROOT / "data" / "sample_invoices.json").read_text(encoding="utf-8"))
         validate_invoices(self._rows)
         self._ids = {row["id"] for row in self._rows if "id" in row}
         self._total_cents = sum(row["amount_cents"] for row in self._rows if row["status"] != "void")
         self._lock = Lock()
         super().__init__((HOST, port), InvoiceHandler)
 
+    def _init_sqlite(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(path), check_same_thread=False)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS invoices (
+                id TEXT PRIMARY KEY,
+                client TEXT NOT NULL,
+                amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+                status TEXT NOT NULL CHECK (status IN ('paid', 'open', 'void')),
+                due_date TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+        return conn
+
+    def _load_sqlite_rows(self):
+        cur = self._conn.execute("SELECT id, client, amount_cents, status, due_date FROM invoices ORDER BY rowid")
+        return [
+            {"id": r[0], "client": r[1], "amount_cents": r[2], "status": r[3], "due_date": r[4]}
+            for r in cur.fetchall()
+        ]
+
+    def server_close(self):
+        try:
+            super().server_close()
+        finally:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+
     def snapshot(self):
         with self._lock:
             return self._rows.copy()
 
     def add_invoice(self, invoice):
-        validate_invoices([invoice])
+        self.add_invoices([invoice])
+
+    def add_invoices(self, batch):
+        """Atomically validate and insert one or more invoices (all-or-nothing)."""
+        validate_invoices(batch)
         with self._lock:
-            if len(self._rows) >= MAX_INVOICES:
+            if len(self._rows) + len(batch) > MAX_INVOICES:
                 raise ValueError(f"Invoice limit reached ({MAX_INVOICES})")
-            invoice_id = invoice.get("id")
-            if invoice_id is not None and invoice_id in self._ids:
-                raise ValueError(f"Duplicate invoice id: {invoice_id}")
-            added_cents = 0 if invoice["status"] == "void" else invoice["amount_cents"]
+            for inv in batch:
+                invoice_id = inv.get("id")
+                if invoice_id is not None and invoice_id in self._ids:
+                    raise ValueError(f"Duplicate invoice id: {invoice_id}")
+            added_cents = sum(0 if inv["status"] == "void" else inv["amount_cents"] for inv in batch)
             if self._total_cents + added_cents > MAX_TOTAL_CENTS:
                 raise ValueError("Aggregate invoice total exceeds safe integer precision")
-            self._rows.append(invoice)
-            if invoice_id is not None:
-                self._ids.add(invoice_id)
+            if self._conn is not None:
+                with self._conn:
+                    self._conn.executemany(
+                        "INSERT INTO invoices (id, client, amount_cents, status, due_date) VALUES (?, ?, ?, ?, ?)",
+                        [(i["id"], i["client"], i["amount_cents"], i["status"], i["due_date"]) for i in batch],
+                    )
+            self._rows.extend(batch)
+            for inv in batch:
+                if "id" in inv:
+                    self._ids.add(inv["id"])
             self._total_cents += added_cents
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8090, help="loopback port (default: 8090)")
+    parser.add_argument("--db", default=None, help="optional SQLite file path for local persistence")
     args = parser.parse_args()
-    with InvoiceServer(args.port) as server:
-        print(f"Invoice dashboard at http://{HOST}:{server.server_port}", flush=True)
+    with InvoiceServer(args.port, db_path=args.db) as server:
+        print(f"Invoice dashboard ({server.storage_mode}) at http://{HOST}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

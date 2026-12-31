@@ -53,6 +53,7 @@
     h2 { font-size: 1.12rem; }
     header, .toolbar, .client-caption { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
     header, .toolbar { flex-wrap: wrap; }
+    .header-actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
     .badge {
       display: inline-flex; align-items: center; gap: .4rem;
       padding: .2rem .6rem; border-radius: 999px; font-size: .8rem; font-weight: 700;
@@ -137,7 +138,11 @@
         <h1>Invoice reporting</h1>
         <p class="context">As of Dec 31, 2026 · Amounts in USD · Loopback-only session</p>
       </div>
-      <a class="button" href="/api/export.csv" download="invoices.csv">Export CSV</a>
+      <div class="header-actions">
+        <label class="button subtle" for="csv-upload" role="button" tabindex="0">Import CSV</label>
+        <input id="csv-upload" type="file" accept=".csv,text/csv" hidden>
+        <a class="button" href="/api/export.csv" download="invoices.csv">Export CSV</a>
+      </div>
     </header>
     <p id="report-error" class="error" role="alert"></p>
 
@@ -381,6 +386,30 @@
         get("form-error").textContent = "Could not confirm the invoice was saved. Reload to check.";
       } finally {
         submit.disabled = false;
+      }
+    });
+    get("csv-upload").addEventListener("change", async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      get("report-error").textContent = "";
+      try {
+        const text = await file.text();
+        const response = await fetch("/api/import.csv", {
+          method: "POST",
+          headers: { "Content-Type": "text/csv", "X-Invoice-Request": "1" },
+          body: text,
+        });
+        const result = await response.json();
+        if (!response.ok) {
+          get("report-error").textContent = result.error || "CSV import failed.";
+        } else {
+          get("form-status").textContent = `Imported ${result.imported} invoices from CSV.`;
+          await loadReport();
+        }
+      } catch {
+        get("report-error").textContent = "Could not upload CSV file.";
+      } finally {
+        event.target.value = "";
       }
     });
     loadReport();

@@ -113,6 +113,44 @@ def build_report(rows, as_of="2026-12-31"):
     }
 
 
+def parse_csv(text):
+    """Parse CSV text into validated invoice dicts, reporting 1-based data row numbers on error."""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("CSV payload is empty")
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    if not reader.fieldnames or not set(INVOICE_FIELDS).issubset(set(reader.fieldnames)):
+        missing = [f for f in INVOICE_FIELDS if f not in (reader.fieldnames or [])]
+        raise ValueError(f"CSV missing required columns: {', '.join(missing)}")
+    parsed = []
+    for idx, raw in enumerate(reader, start=2):
+        if raw is None or None in raw:
+            raise ValueError(f"Row {idx}: malformed column count")
+        def _clean(val):
+            s = (val or "").strip()
+            if len(s) >= 2 and s[0] == "'" and s[1] in ("=", "+", "-", "@", "\t", "\r"):
+                return s[1:]
+            return s
+        amt_str = _clean(raw.get("amount_cents"))
+        if not re.fullmatch(r"[0-9]+", amt_str):
+            raise ValueError(f"Row {idx}: amount_cents must be a non-negative integer")
+        row = {
+            "id": _clean(raw.get("id")),
+            "client": _clean(raw.get("client")),
+            "amount_cents": int(amt_str),
+            "status": _clean(raw.get("status")).lower(),
+            "due_date": _clean(raw.get("due_date")),
+        }
+        try:
+            validate_invoices([row])
+        except ValueError as err:
+            raise ValueError(f"Row {idx}: {err}") from None
+        parsed.append(row)
+    if not parsed:
+        raise ValueError("CSV contains no invoice rows")
+    validate_invoices(parsed)
+    return parsed
+
+
 def export_csv(rows):
     """Return CSV with any spreadsheet formula prefixes neutralized."""
     output = io.StringIO(newline="")

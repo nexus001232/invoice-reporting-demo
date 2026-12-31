@@ -1,12 +1,14 @@
 import csv
 import io
 import json
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
+from pathlib import Path
 from threading import Thread
 
-from src.invoices import build_report, export_csv, validate_invoices
+from src.invoices import build_report, export_csv, parse_csv, validate_invoices
 from src.server import HOST, MAX_BODY_BYTES, REQUEST_HEADER, InvoiceServer
 
 
@@ -229,6 +231,67 @@ class InvoiceHTTPTests(unittest.TestCase):
         self.assertEqual(sorted(status for status, _, _ in responses), [201, 400])
         _, _, body = self.request("GET", "/api/report")
         self.assertEqual(json.loads(body)["summary"]["invoice_count"], 9)
+
+    def test_csv_bulk_import_atomic_and_csrf_guarded(self):
+        csv_headers = {
+            "Content-Type": "text/csv",
+            "Origin": self.origin(),
+            REQUEST_HEADER: "1",
+        }
+        # Reject missing CSRF header on CSV import
+        status, _, _ = self.request("POST", "/api/import.csv", "id,client,amount_cents,status,due_date\n", {"Content-Type": "text/csv", "Origin": self.origin()})
+        self.assertEqual(status, 403)
+
+        # Atomic rollback: row 2 valid, row 3 invalid -> 0 rows added
+        bad_csv = (
+            "id,client,amount_cents,status,due_date\n"
+            "IMP-1,Client A,1500,open,2027-01-10\n"
+            "IMP-2,Client B,-5,open,2027-01-10\n"
+        )
+        status, _, body = self.request("POST", "/api/import.csv", bad_csv, csv_headers)
+        self.assertEqual(status, 400)
+        self.assertIn("Row 3", json.loads(body)["error"])
+        _, _, rep = self.request("GET", "/api/report")
+        self.assertEqual(json.loads(rep)["summary"]["invoice_count"], 8)
+
+        # Valid bulk import including round-tripped formula-escaped client name
+        good_csv = (
+            "id,client,amount_cents,status,due_date\n"
+            "IMP-1,'=Formula Corp,1500,open,2027-01-10\n"
+            "IMP-2,Studio Two,2500,paid,2026-12-15\n"
+        )
+        status, _, body = self.request("POST", "/api/import.csv", good_csv, csv_headers)
+        self.assertEqual(status, 201)
+        self.assertEqual(json.loads(body)["imported"], 2)
+        _, _, rep = self.request("GET", "/api/report")
+        data = json.loads(rep)
+        self.assertEqual(data["summary"]["invoice_count"], 10)
+        self.assertEqual(data["invoices"][-2]["client"], "=Formula Corp")
+
+        # Re-export still neutralizes formula prefix
+        _, _, exported = self.request("GET", "/api/export.csv")
+        self.assertIn("'=Formula Corp", exported.decode("utf-8"))
+
+    def test_sqlite_persistence_across_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "invoices.sqlite3"
+            srv1 = InvoiceServer(port=0, db_path=db_file)
+            try:
+                self.assertEqual(srv1.storage_mode, "sqlite")
+                srv1.add_invoices([invoice(id="SQL-1", client="Persist Co", amount_cents=4200)])
+            finally:
+                srv1.server_close()
+
+            srv2 = InvoiceServer(port=0, db_path=db_file)
+            try:
+                rows = srv2.snapshot()
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["id"], "SQL-1")
+                self.assertEqual(rows[0]["amount_cents"], 4200)
+                with self.assertRaisesRegex(ValueError, "Duplicate invoice id"):
+                    srv2.add_invoices([invoice(id="SQL-1")])
+            finally:
+                srv2.server_close()
 
 
 if __name__ == "__main__":
