@@ -3,78 +3,105 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Invoice reporting</title>
+  <title>Invoice &amp; Cash-Flow Reporting — Demo</title>
   <style>
     :root {
       color-scheme: light dark;
       --page: #f0f3f7;
       --surface: #fff;
+      --surface-hover: #f7f9fc;
       --ink: #182336;
-      --muted: #53627a;
-      --line: #d9e0ea;
-      --accent: #244ba8;
+      --muted: #4b5a72;
+      --line: #d4dce8;
+      --accent: #1f46a3;
       --button-text: #fff;
-      --paid: #15715a;
-      --open: #2354a7;
-      --overdue: #9b3428;
-      --track: #e7edf5;
+      --paid: #136b55;
+      --open: #1f4ea0;
+      --overdue: #9b2f24;
+      --track: #e4ebf4;
       --radius: .85rem;
-      font: 100%/1.5 system-ui, sans-serif;
+      font: 100%/1.5 system-ui, -apple-system, sans-serif;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --page: #121925;
-        --surface: #1b2535;
-        --ink: #edf2ff;
-        --muted: #b1bfd5;
-        --line: #35445c;
-        --accent: #adcbff;
-        --button-text: #14223a;
-        --paid: #79d6b6;
-        --open: #a8c6ff;
-        --overdue: #ffac9f;
-        --track: #2d3a50;
+        --page: #111824;
+        --surface: #1a2434;
+        --surface-hover: #223047;
+        --ink: #eef3ff;
+        --muted: #b3c1d8;
+        --line: #34435b;
+        --accent: #9ec2ff;
+        --button-text: #10203a;
+        --paid: #77d6b5;
+        --open: #9ec2ff;
+        --overdue: #ffaba0;
+        --track: #2b384e;
       }
     }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--page); color: var(--ink); }
-    main { max-width: 76rem; padding: clamp(1rem, 4vw, 3rem); margin: auto; }
+    .skip-link {
+      position: absolute; left: -9999px; top: .75rem; z-index: 10;
+      padding: .5rem .85rem; background: var(--accent); color: var(--button-text);
+      border-radius: .45rem; font-weight: 700; text-decoration: none;
+    }
+    .skip-link:focus { left: .75rem; }
+    main { max-width: 76rem; padding: clamp(1rem, 4vw, 2.75rem); margin: auto; }
     h1, h2, p, dl, dd { margin: 0; }
-    h1 { font-size: clamp(2rem, 5vw, 3.4rem); line-height: 1.1; letter-spacing: -.045em; }
-    h2 { font-size: 1.15rem; }
+    h1 { font-size: clamp(1.85rem, 4.5vw, 3rem); line-height: 1.12; letter-spacing: -.04em; }
+    h2 { font-size: 1.12rem; }
     header, .toolbar, .client-caption { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
     header, .toolbar { flex-wrap: wrap; }
-    .demo { color: var(--accent); font-weight: 700; margin-bottom: .35rem; }
+    .badge {
+      display: inline-flex; align-items: center; gap: .4rem;
+      padding: .2rem .6rem; border-radius: 999px; font-size: .8rem; font-weight: 700;
+      border: 1px solid var(--line); background: var(--surface); color: var(--accent);
+      margin-bottom: .45rem;
+    }
     .context, .muted { color: var(--muted); }
-    .context { margin-top: .55rem; }
+    .context { margin-top: .45rem; font-size: .92rem; }
     .panel, .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
     .panel { padding: clamp(1rem, 3vw, 1.5rem); margin-top: 1rem; min-width: 0; }
-    .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; margin-top: 1.5rem; }
+    .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; margin-top: 1.35rem; }
     .kpi { padding: clamp(.8rem, 2vw, 1.2rem); }
-    .kpi dt { color: var(--muted); font-weight: 600; }
-    .kpi dd { font-size: clamp(1.12rem, 3vw, 1.95rem); font-weight: 720; overflow-wrap: anywhere; }
+    .kpi-btn {
+      width: 100%; text-align: left; background: none; border: 0; padding: 0; color: inherit;
+      cursor: pointer; font: inherit;
+    }
+    .kpi-action { transition: background-color .12s ease; }
+    .kpi-action:hover { background: var(--surface-hover); }
+    .kpi dt { color: var(--muted); font-weight: 600; font-size: .88rem; }
+    .kpi dd { font-size: clamp(1.12rem, 3vw, 1.9rem); font-weight: 720; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    .kpi-hint { display: block; margin-top: .2rem; font-size: .78rem; color: var(--muted); }
     .kpi.overdue dd, .error { color: var(--overdue); }
-    .overview { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 1rem; }
-    .legend { display: flex; gap: 1rem; margin: .55rem 0 .9rem; color: var(--muted); font-size: .875rem; }
+    .overview { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1rem; }
+    .legend { display: flex; gap: 1rem; margin: .5rem 0 .85rem; color: var(--muted); font-size: .875rem; }
     .legend span::before { display: inline-block; content: ""; width: .7rem; height: .7rem; border-radius: .15rem; margin-right: .35rem; }
     .legend .paid::before, .bar .paid { background: var(--paid); }
     .legend .open::before, .bar .open { background: var(--open); }
-    .client { margin-top: .75rem; }
+    .client { margin-top: .65rem; }
+    .client-btn {
+      width: 100%; background: none; border: 1px solid transparent; border-radius: .55rem;
+      padding: .35rem .45rem; color: inherit; text-align: left; cursor: pointer; font: inherit;
+    }
+    .client-btn:hover { background: var(--surface-hover); border-color: var(--line); }
+    .client-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-hover); }
     .client-caption { overflow-wrap: anywhere; font-size: .9rem; }
-    .client-caption strong { white-space: nowrap; }
-    .bar { display: flex; background: var(--track); border-radius: 1rem; height: .65rem; overflow: hidden; margin-top: .35rem; }
+    .client-caption strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .bar { display: flex; background: var(--track); border-radius: 1rem; height: .6rem; overflow: hidden; margin-top: .35rem; }
     .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; margin: .7rem 0; }
     .wide { grid-column: 1 / -1; }
     label { display: grid; gap: .25rem; font-size: .875rem; font-weight: 600; min-width: 0; }
     button, input, select, .button { font: inherit; border-radius: .45rem; min-height: 2.5rem; }
     input, select { width: 100%; padding: .4rem .55rem; border: 1px solid var(--line); color: var(--ink); background: var(--page); }
-    .button { display: inline-flex; align-items: center; padding: .45rem .85rem; border: 1px solid var(--accent); color: var(--accent); font-weight: 700; text-decoration: none; }
-    button.button { cursor: pointer; background: var(--accent); color: var(--button-text); }
+    .button { display: inline-flex; align-items: center; justify-content: center; padding: .45rem .85rem; border: 1px solid var(--accent); color: var(--accent); font-weight: 700; text-decoration: none; background: transparent; cursor: pointer; }
+    .button.primary { background: var(--accent); color: var(--button-text); }
+    .button.subtle { border-color: var(--line); color: var(--ink); font-weight: 600; }
     button:disabled { opacity: .65; cursor: wait; }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     #form-error, #form-status { font-size: .875rem; margin-top: .35rem; }
     #report-error { margin-top: .6rem; }
-    .filters { display: flex; gap: .6rem; flex-wrap: wrap; }
+    .filters { display: flex; gap: .6rem; flex-wrap: wrap; align-items: end; }
     .table-wrap { overflow-x: auto; margin-top: .8rem; }
     table { border-collapse: collapse; width: 100%; text-align: left; font-size: .9rem; }
     th, td { border-bottom: 1px solid var(--line); padding: .65rem .5rem; }
@@ -100,37 +127,44 @@
   </style>
 </head>
 <body>
-  <main>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <main id="main-content">
     <header>
       <div>
-        <p class="demo">Synthetic Demo Data</p>
+        <p class="badge">Synthetic Demo Data · In-Memory Only</p>
         <h1>Invoice reporting</h1>
-        <p class="context">As of Dec 31, 2026 · Amounts in USD</p>
+        <p class="context">As of Dec 31, 2026 · Amounts in USD · Loopback-only session</p>
       </div>
-      <a class="button" href="/api/export.csv" download>Export CSV</a>
+      <a class="button" href="/api/export.csv" download="invoices.csv">Export CSV</a>
     </header>
     <p id="report-error" class="error" role="alert"></p>
 
     <dl class="kpis" aria-label="Invoice totals">
       <div class="kpi"><dt>Paid</dt><dd id="paid_cents">—</dd></div>
       <div class="kpi"><dt>Open</dt><dd id="open_cents">—</dd></div>
-      <div class="kpi overdue"><dt>Overdue</dt><dd id="overdue_cents">—</dd></div>
+      <div class="kpi overdue kpi-action">
+        <button id="overdue-filter-btn" class="kpi-btn" type="button" aria-pressed="false">
+          <dt>Overdue</dt>
+          <dd id="overdue_cents">—</dd>
+          <span class="kpi-hint">Click to filter overdue</span>
+        </button>
+      </div>
       <div class="kpi"><dt>Void</dt><dd id="void_count">—</dd></div>
     </dl>
 
     <div class="overview">
-      <section class="panel">
-        <h2>Revenue by client</h2>
+      <section class="panel" aria-labelledby="clients-heading">
+        <h2 id="clients-heading">Revenue by client</h2>
         <p class="legend"><span class="paid">Paid</span><span class="open">Open</span></p>
         <div id="clients"></div>
       </section>
-      <section class="panel">
-        <h2>Add invoice</h2>
+      <section class="panel" aria-labelledby="add-heading">
+        <h2 id="add-heading">Add invoice</h2>
         <form id="invoice-form" novalidate>
           <div class="form-grid">
-            <label>Invoice ID <input name="id" required></label>
-            <label>Client <input name="client" required></label>
-            <label>Amount (USD) <input name="amount" inputmode="decimal" required placeholder="0.00"></label>
+            <label>Invoice ID <input name="id" autocomplete="off" required placeholder="DEMO-009"></label>
+            <label>Client <input name="client" autocomplete="off" required placeholder="Acme Test Co"></label>
+            <label>Amount (USD) <input name="amount" inputmode="decimal" autocomplete="off" required placeholder="0.00"></label>
             <label>Status
               <select name="status">
                 <option value="open">Open</option>
@@ -140,16 +174,16 @@
             </label>
             <label class="wide">Due date <input type="date" name="due_date" required></label>
           </div>
-          <button class="button" type="submit">Add invoice</button>
+          <button class="button primary" type="submit">Add invoice</button>
           <p id="form-error" class="error" role="alert"></p>
           <p id="form-status" class="muted" role="status"></p>
         </form>
       </section>
     </div>
 
-    <section class="panel">
+    <section class="panel" aria-labelledby="invoices-heading">
       <div class="toolbar">
-        <h2>Invoices</h2>
+        <h2 id="invoices-heading">Invoices</h2>
         <div class="filters">
           <label>Search <input id="search" type="search" placeholder="Invoice ID or client"></label>
           <label>Status
@@ -161,6 +195,7 @@
               <option value="void">Void</option>
             </select>
           </label>
+          <button id="reset-filters" class="button subtle" type="button" hidden>Clear filters</button>
         </div>
       </div>
       <div class="table-wrap" role="region" aria-label="Invoice table" tabindex="0">
@@ -179,6 +214,16 @@
     const money = (cents) => currency.format(cents / 100);
     const labels = { paid: "Paid", open: "Open", void: "Void", overdue: "Overdue" };
     let invoices = [];
+    let selectedClient = "";
+
+    function syncFilterControls() {
+      const hasFilters = Boolean(get("search").value.trim() || get("filter").value || selectedClient);
+      get("reset-filters").hidden = !hasFilters;
+      get("overdue-filter-btn").setAttribute("aria-pressed", String(get("filter").value === "overdue"));
+      for (const btn of get("clients").querySelectorAll(".client-btn")) {
+        btn.setAttribute("aria-pressed", String(btn.dataset.client === selectedClient));
+      }
+    }
 
     function renderInvoices() {
       const query = get("search").value.trim().toLowerCase();
@@ -186,10 +231,11 @@
       const matches = invoices.filter((invoice) => {
         const matchesStatus = !status || invoice.status === status ||
           (status === "overdue" && invoice.is_overdue);
-        const matchesQuery = [invoice.id, invoice.client].some(
+        const matchesClient = !selectedClient || invoice.client === selectedClient;
+        const matchesQuery = !query || [invoice.id, invoice.client].some(
           (value) => (value ?? "").toLowerCase().includes(query)
         );
-        return matchesStatus && matchesQuery;
+        return matchesStatus && matchesClient && matchesQuery;
       });
       const fragment = document.createDocumentFragment();
       for (const invoice of matches) {
@@ -202,9 +248,11 @@
         fragment.append(row);
       }
       get("invoice-rows").replaceChildren(fragment);
+      const clientNote = selectedClient ? ` for ${selectedClient}` : "";
       get("invoice-count").textContent = matches.length
-        ? `Showing ${matches.length} of ${invoices.length} invoices`
-        : "No invoices match the current filters.";
+        ? `Showing ${matches.length} of ${invoices.length} invoices${clientNote}`
+        : `No invoices match the current filters${clientNote}.`;
+      syncFilterControls();
     }
 
     function renderClients(clients) {
@@ -213,6 +261,15 @@
       for (const client of clients) {
         const group = document.createElement("div");
         group.className = "client";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "client-btn";
+        btn.dataset.client = client.client;
+        btn.setAttribute("aria-pressed", String(selectedClient === client.client));
+        btn.addEventListener("click", () => {
+          selectedClient = selectedClient === client.client ? "" : client.client;
+          renderInvoices();
+        });
         const caption = document.createElement("div");
         caption.className = "client-caption";
         const name = document.createElement("span");
@@ -231,7 +288,8 @@
           segment.style.width = `${client[status + "_cents"] / maximum * 100}%`;
           bar.append(segment);
         }
-        group.append(caption, bar);
+        btn.append(caption, bar);
+        group.append(btn);
         fragment.append(group);
       }
       get("clients").replaceChildren(fragment);
@@ -258,6 +316,16 @@
 
     get("search").addEventListener("input", renderInvoices);
     get("filter").addEventListener("change", renderInvoices);
+    get("overdue-filter-btn").addEventListener("click", () => {
+      get("filter").value = get("filter").value === "overdue" ? "" : "overdue";
+      renderInvoices();
+    });
+    get("reset-filters").addEventListener("click", () => {
+      get("search").value = "";
+      get("filter").value = "";
+      selectedClient = "";
+      renderInvoices();
+    });
 
     const form = get("invoice-form");
     const submit = form.querySelector("button");
@@ -289,17 +357,20 @@
       try {
         const response = await fetch("/api/invoices", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Invoice-Request": "1"
+          },
           body: JSON.stringify({
             id, client, amount_cents: cents, status: data.get("status"), due_date: dueDate
           })
         });
         const result = await response.json();
-        if (response.status === 400) {
+        if (response.status === 400 || response.status === 403 || response.status === 415) {
           get("form-error").textContent = result.error;
         } else if (response.status === 201) {
           form.reset();
-          get("form-status").textContent = "Invoice added.";
+          get("form-status").textContent = `Invoice ${id} added.`;
           await loadReport();
         } else {
           throw new Error();

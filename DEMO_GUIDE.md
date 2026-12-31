@@ -1,27 +1,26 @@
-# Invoice & Business Reporting Tool
+# Demo Walkthrough — Invoice & Cash-Flow Reporting
 
-## Run the demo
-
-From the repository root, run the following with Python 3.10 or later.
+## 1. Start the local server
 
 ```sh
-python3 -B -m src.server
+python3 -B -m src.server --port 8090
 ```
 
-Open [http://127.0.0.1:8090](http://127.0.0.1:8090). To use another port, pass `--port 8091`. The server listens on IPv4 loopback.
+Open `http://127.0.0.1:8090`. All data is labeled **Synthetic Demo Data · In-Memory Only** (`data/sample_invoices.json`, 8 fictional invoices across 3 clients: `Acme Test Co`, `Globex Sample`, `Northwind Demo`).
 
-The dashboard opens with eight synthetic demo invoices across three fictional clients. Search or filter the invoice table, add an invoice, or download all invoices as CSV. Amounts are displayed in USD. The demo reports as of December 31, 2026. An open invoice is overdue when its due date falls before that date.
+## 2. Walkthrough (2 minutes)
 
-## How it works
+1. **Cash-flow KPIs:** Confirm totals at top (`Paid: $5,030.00`, `Open: $2,740.00`, `Overdue: $1,420.00`, `Void: 1`).
+2. **Actionable overdue triage:** Click the **Overdue** KPI card → the table filters immediately to the 2 overdue invoices (`DEMO-002`, `DEMO-007`) and reveals **Clear filters**.
+3. **Client revenue drill-down:** Click any bar in **Revenue by client** (e.g., `Acme Test Co`) → the table narrows to that client's invoices (`aria-pressed="true"`). Click **Clear filters** to reset.
+4. **Validation & error handling:** In **Add invoice**, submit an empty form or a duplicate ID (`DEMO-001`) → inline accessible error appears in `role="alert"` without mutating state.
+5. **Valid invoice intake:** Add `DEMO-009` for `Northwind Demo`, `$1,250.50`, `Open`, due `2027-01-15` → totals, client bar chart, and table update immediately (`Showing 9 of 9 invoices`).
+6. **Formula-safe CSV export:** Click **Export CSV** to download `invoices.csv` (any cell beginning with `=`, `+`, `-`, `@`, `\t`, or `\r` is prefixed with `'`).
 
-- `src/invoices.py` validates invoice rows, aggregates the report, and escapes spreadsheet formula prefixes in CSV exports.
-- `src/server.py` serves the dashboard and JSON and CSV endpoints through Python’s standard-library HTTP server.
-- `static/index.html` contains the dashboard, filters, and invoice form in a single page.
-
-The server loads **synthetic demo data** from `data/sample_invoices.json`. All edits are **in-memory writes only** and are shared by tabs connected to the same server process. Restarting the server restores the eight sample invoices.
-
-## Run the tests
+## 3. Verify automated checks
 
 ```sh
 python3 -B -m unittest discover -s tests -v
 ```
+
+Covers strict validation, overdue/client aggregation, CSV formula neutralization, CSRF/Origin/Host/Content-Type rejection, security headers, and concurrent duplicate-POST race safety.

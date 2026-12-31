@@ -12,15 +12,54 @@ from src.invoices import INVOICE_FIELDS, build_report, export_csv, validate_invo
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
 MAX_BODY_BYTES = 16 * 1024
+REQUEST_HEADER = "X-Invoice-Request"
+CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'none'; "
+    "form-action 'self'"
+)
 
 
 class InvoiceHandler(BaseHTTPRequestHandler):
+    def _allowed_hosts(self):
+        port = self.server.server_port
+        return {f"{HOST}:{port}", f"localhost:{port}"}
+
+    def _check_host(self):
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1 or hosts[0] not in self._allowed_hosts():
+            self._json(403, {"error": "Invalid request host"})
+            return None
+        return hosts[0]
+
+    def _check_write_boundary(self, host):
+        if self.headers.get_all(REQUEST_HEADER) != ["1"]:
+            self._json(403, {"error": "Invalid request context"})
+            return False
+        origins = self.headers.get_all("Origin") or []
+        if len(origins) != 1 or origins[0] != f"http://{host}":
+            self._json(403, {"error": "Invalid request origin"})
+            return False
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            self._json(415, {"error": "Content-Type must be application/json"})
+            return False
+        return True
+
     def _send(self, status, content_type, body, *, attachment=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", CSP)
         if attachment:
             self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
         self.end_headers()
@@ -30,6 +69,8 @@ class InvoiceHandler(BaseHTTPRequestHandler):
         self._send(status, "application/json; charset=utf-8", json.dumps(payload).encode("utf-8"))
 
     def do_GET(self):
+        if self._check_host() is None:
+            return
         path = self.path.partition("?")[0]
         if path == "/":
             self._send(200, "text/html; charset=utf-8", self.server.index)
@@ -42,8 +83,13 @@ class InvoiceHandler(BaseHTTPRequestHandler):
             self._json(404, {"error": "Route not found"})
 
     def do_POST(self):
+        host = self._check_host()
+        if host is None:
+            return
         if self.path.partition("?")[0] != "/api/invoices":
             self._json(404, {"error": "Route not found"})
+            return
+        if not self._check_write_boundary(host):
             return
 
         lengths = self.headers.get_all("Content-Length", [])
@@ -75,6 +121,10 @@ class InvoiceHandler(BaseHTTPRequestHandler):
             self._json(400, {"error": "Invoice must be a JSON object"})
             return
         invoice = {field: payload[field] for field in INVOICE_FIELDS if field in payload}
+        for required in INVOICE_FIELDS:
+            if required not in invoice:
+                self._json(400, {"error": f"Missing required field: {required}"})
+                return
         try:
             self.server.add_invoice(invoice)
         except ValueError as error:
@@ -88,6 +138,7 @@ class InvoiceServer(ThreadingHTTPServer):
         self.index = (ROOT / "static" / "index.html").read_bytes()
         self._rows = json.loads((ROOT / "data" / "sample_invoices.json").read_text(encoding="utf-8"))
         validate_invoices(self._rows)
+        self._ids = {row["id"] for row in self._rows if "id" in row}
         self._lock = Lock()
         super().__init__((HOST, port), InvoiceHandler)
 
@@ -96,9 +147,14 @@ class InvoiceServer(ThreadingHTTPServer):
             return self._rows.copy()
 
     def add_invoice(self, invoice):
+        validate_invoices([invoice])
         with self._lock:
-            validate_invoices([*self._rows, invoice])
+            invoice_id = invoice.get("id")
+            if invoice_id is not None and invoice_id in self._ids:
+                raise ValueError(f"Duplicate invoice id: {invoice_id}")
             self._rows.append(invoice)
+            if invoice_id is not None:
+                self._ids.add(invoice_id)
 
 
 def main():

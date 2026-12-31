@@ -7,7 +7,7 @@ from http.client import HTTPConnection
 from threading import Thread
 
 from src.invoices import build_report, export_csv, validate_invoices
-from src.server import HOST, MAX_BODY_BYTES, InvoiceServer
+from src.server import HOST, MAX_BODY_BYTES, REQUEST_HEADER, InvoiceServer
 
 
 def invoice(**changes):
@@ -90,6 +90,16 @@ class InvoiceHTTPTests(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(self.server.shutdown)
 
+    def origin(self):
+        return f"http://{HOST}:{self.server.server_port}"
+
+    def valid_post_headers(self):
+        return {
+            "Content-Type": "application/json",
+            "Origin": self.origin(),
+            REQUEST_HEADER: "1",
+        }
+
     def request(self, method, path, body=None, headers=None):
         connection = HTTPConnection(HOST, self.server.server_port, timeout=3)
         try:
@@ -100,15 +110,18 @@ class InvoiceHTTPTests(unittest.TestCase):
             connection.close()
 
     def post_invoice(self, payload):
-        return self.request("POST", "/api/invoices", json.dumps(payload), {
-            "Content-Type": "application/json",
-        })
+        return self.request("POST", "/api/invoices", json.dumps(payload), self.valid_post_headers())
 
-    def test_dashboard_and_sample_report(self):
+    def test_dashboard_and_security_headers(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
         status, headers, body = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertEqual(headers.get_content_type(), "text/html")
+        self.assertEqual(headers["X-Frame-Options"], "DENY")
+        self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
         self.assertIn(b"Synthetic Demo Data", body)
         self.assertNotIn(b"innerHTML", body)
 
@@ -120,6 +133,51 @@ class InvoiceHTTPTests(unittest.TestCase):
         self.assertEqual([row["client"] for row in report["by_client"]],
                          ["Acme Test Co", "Globex Sample", "Northwind Demo"])
         self.assertEqual(sum(row["is_overdue"] for row in report["invoices"]), 2)
+
+    def test_rejects_csrf_origin_context_host_and_content_type(self):
+        body = json.dumps(invoice())
+
+        # Missing X-Invoice-Request
+        status, _, resp = self.request("POST", "/api/invoices", body, {
+            "Content-Type": "application/json",
+            "Origin": self.origin(),
+        })
+        self.assertEqual(status, 403)
+        self.assertIn("context", json.loads(resp)["error"])
+
+        # Missing Origin
+        status, _, resp = self.request("POST", "/api/invoices", body, {
+            "Content-Type": "application/json",
+            REQUEST_HEADER: "1",
+        })
+        self.assertEqual(status, 403)
+        self.assertIn("origin", json.loads(resp)["error"])
+
+        # Cross-origin Origin
+        status, _, resp = self.request("POST", "/api/invoices", body, {
+            "Content-Type": "application/json",
+            "Origin": "https://evil.example",
+            REQUEST_HEADER: "1",
+        })
+        self.assertEqual(status, 403)
+        self.assertIn("origin", json.loads(resp)["error"])
+
+        # Wrong Content-Type
+        status, _, resp = self.request("POST", "/api/invoices", body, {
+            "Content-Type": "text/plain",
+            "Origin": self.origin(),
+            REQUEST_HEADER: "1",
+        })
+        self.assertEqual(status, 415)
+
+        # Invalid Host (DNS rebinding guard)
+        status, _, resp = self.request("GET", "/api/report", headers={"Host": "evil.example"})
+        self.assertEqual(status, 403)
+        self.assertIn("host", json.loads(resp)["error"])
+
+        # Confirm zero rows were added
+        _, _, report_body = self.request("GET", "/api/report")
+        self.assertEqual(json.loads(report_body)["summary"]["invoice_count"], 8)
 
     def test_add_invoice_updates_report_and_csv(self):
         added = invoice(client="=Demo Formula")
@@ -145,6 +203,7 @@ class InvoiceHTTPTests(unittest.TestCase):
         for payload, message in [
             (invoice(amount_cents=False), "amount_cents"),
             (invoice(id="DEMO-001"), "Duplicate invoice id"),
+            ({"id": "ONLY-ID"}, "Missing required field"),
             ([], "JSON object"),
         ]:
             with self.subTest(payload=payload):
@@ -157,7 +216,7 @@ class InvoiceHTTPTests(unittest.TestCase):
             (b"{", "valid JSON"),
             (b"x" * (MAX_BODY_BYTES + 1), "exceeds"),
         ]:
-            status, _, body = self.request("POST", "/api/invoices", payload)
+            status, _, body = self.request("POST", "/api/invoices", payload, self.valid_post_headers())
             self.assertEqual(status, 400)
             self.assertIn(message, json.loads(body)["error"])
         _, _, body = self.request("GET", "/api/report")
