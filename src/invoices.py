@@ -8,7 +8,8 @@ from datetime import date
 
 
 INVOICE_FIELDS = ("id", "client", "amount_cents", "status", "due_date")
-MAX_AMOUNT_CENTS = 1_000_000_000_000  # $10B per invoice; keeps sums inside JS Number.MAX_SAFE_INTEGER
+MAX_AMOUNT_CENTS = 1_000_000_000_000  # $10B per invoice
+MAX_TOTAL_CENTS = 9_007_199_254_740_991  # JavaScript Number.MAX_SAFE_INTEGER
 
 
 def _parse_date(value, field):
@@ -23,6 +24,7 @@ def _parse_date(value, field):
 def validate_invoices(rows):
     """Validate required amount and status and any supplied invoice details."""
     ids = set()
+    running_total = 0
     for row in rows:
         if not isinstance(row, Mapping):
             raise ValueError("Each invoice must be an object")
@@ -31,6 +33,10 @@ def validate_invoices(rows):
             raise ValueError(f"amount_cents must be an integer between 0 and {MAX_AMOUNT_CENTS}")
         if row.get("status") not in ("paid", "open", "void"):
             raise ValueError("status must be paid, open, or void")
+        if row["status"] != "void":
+            running_total += amount
+            if running_total > MAX_TOTAL_CENTS:
+                raise ValueError("Aggregate invoice total exceeds safe integer precision")
         for field in ("id", "client"):
             if field in row:
                 value = row[field]

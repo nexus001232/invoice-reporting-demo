@@ -6,12 +6,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 
-from src.invoices import INVOICE_FIELDS, build_report, export_csv, validate_invoices
+from src.invoices import INVOICE_FIELDS, MAX_TOTAL_CENTS, build_report, export_csv, validate_invoices
 
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
 MAX_BODY_BYTES = 16 * 1024
+MAX_INVOICES = 1_000
 REQUEST_HEADER = "X-Invoice-Request"
 CSP = (
     "default-src 'self'; "
@@ -140,6 +141,7 @@ class InvoiceServer(ThreadingHTTPServer):
         self._rows = json.loads((ROOT / "data" / "sample_invoices.json").read_text(encoding="utf-8"))
         validate_invoices(self._rows)
         self._ids = {row["id"] for row in self._rows if "id" in row}
+        self._total_cents = sum(row["amount_cents"] for row in self._rows if row["status"] != "void")
         self._lock = Lock()
         super().__init__((HOST, port), InvoiceHandler)
 
@@ -150,12 +152,18 @@ class InvoiceServer(ThreadingHTTPServer):
     def add_invoice(self, invoice):
         validate_invoices([invoice])
         with self._lock:
+            if len(self._rows) >= MAX_INVOICES:
+                raise ValueError(f"Invoice limit reached ({MAX_INVOICES})")
             invoice_id = invoice.get("id")
             if invoice_id is not None and invoice_id in self._ids:
                 raise ValueError(f"Duplicate invoice id: {invoice_id}")
+            added_cents = 0 if invoice["status"] == "void" else invoice["amount_cents"]
+            if self._total_cents + added_cents > MAX_TOTAL_CENTS:
+                raise ValueError("Aggregate invoice total exceeds safe integer precision")
             self._rows.append(invoice)
             if invoice_id is not None:
                 self._ids.add(invoice_id)
+            self._total_cents += added_cents
 
 
 def main():
