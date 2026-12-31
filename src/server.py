@@ -6,6 +6,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
+from urllib.parse import parse_qs, urlsplit
 
 from src.invoices import (
     INVOICE_FIELDS,
@@ -107,11 +108,22 @@ class InvoiceHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self._check_host() is None:
             return
-        path = self.path.partition("?")[0]
+        parts = urlsplit(self.path)
+        path = parts.path
         if path == "/":
             self._send(200, "text/html; charset=utf-8", self.server.index)
         elif path == "/api/report":
-            report = build_report(self.server.snapshot())
+            params = parse_qs(parts.query, keep_blank_values=True)
+            as_of_values = params.get("as_of")
+            as_of = as_of_values[0] if as_of_values else "2026-12-31"
+            if as_of_values is not None and len(as_of_values) != 1:
+                self._json(400, {"error": "as_of must be specified at most once"})
+                return
+            try:
+                report = build_report(self.server.snapshot(), as_of=as_of)
+            except ValueError as error:
+                self._json(400, {"error": str(error)})
+                return
             report["storage_mode"] = self.server.storage_mode
             self._json(200, report)
         elif path == "/api/export.csv":

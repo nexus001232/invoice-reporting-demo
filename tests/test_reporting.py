@@ -70,6 +70,24 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(build_report(rows, as_of="2026-12-01")["summary"]["overdue_cents"], 0)
         self.assertNotIn("is_overdue", rows[0])
 
+    def test_aging_buckets_and_as_of_query(self):
+        rows = [
+            invoice(id="cur", due_date="2026-12-31", amount_cents=100),
+            invoice(id="d15", due_date="2026-12-16", amount_cents=200),
+            invoice(id="d45", due_date="2026-11-16", amount_cents=300),
+            invoice(id="d90", due_date="2026-10-02", amount_cents=400),
+            invoice(id="paid-old", status="paid", due_date="2026-09-01", amount_cents=999),
+        ]
+        report = build_report(rows, as_of="2026-12-31")
+        self.assertEqual(report["aging"], {
+            "as_of": "2026-12-31",
+            "current_cents": 100,
+            "days_1_30_cents": 200,
+            "days_31_60_cents": 300,
+            "days_61_plus_cents": 400,
+        })
+        self.assertEqual(report["summary"]["overdue_cents"], 900)
+
     def test_csv_neutralizes_all_formula_prefixes(self):
         prefixes = ("=", "+", "-", "@", "\t", "\r")
         values = [prefix + 'demo,"value"' for prefix in prefixes]
@@ -201,6 +219,21 @@ class InvoiceHTTPTests(unittest.TestCase):
         rows = list(csv.DictReader(io.StringIO(body.decode("utf-8"), newline="")))
         self.assertEqual(len(rows), 9)
         self.assertEqual(rows[-1]["client"], "'=Demo Formula")
+
+    def test_report_as_of_query_validation(self):
+        status, _, body = self.request("GET", "/api/report?as_of=2026-10-01")
+        self.assertEqual(status, 200)
+        report = json.loads(body)
+        self.assertEqual(report["aging"]["as_of"], "2026-10-01")
+        self.assertEqual(report["summary"]["overdue_cents"], 0)
+
+        status, _, body = self.request("GET", "/api/report?as_of=not-a-date")
+        self.assertEqual(status, 400)
+        self.assertIn("as_of", json.loads(body)["error"])
+
+        status, _, body = self.request("GET", "/api/report?as_of=2026-12-31&as_of=2026-12-30")
+        self.assertEqual(status, 400)
+        self.assertIn("at most once", json.loads(body)["error"])
 
     def test_rejects_invalid_requests_without_adding_rows(self):
         for payload, message in [

@@ -86,14 +86,31 @@ def build_report(rows, as_of="2026-12-31"):
     validate_invoices(rows)
     summary = _summarize(rows)
     summary.update(overdue_cents=0, invoice_count=len(rows))
+    aging = {
+        "as_of": as_of,
+        "current_cents": 0,
+        "days_1_30_cents": 0,
+        "days_31_60_cents": 0,
+        "days_61_plus_cents": 0,
+    }
     clients = {}
     invoices = []
     for row in rows:
         status = row["status"]
         due_date = row.get("due_date")
-        overdue = status == "open" and due_date is not None and date.fromisoformat(due_date) < cutoff
+        days_past = (cutoff - date.fromisoformat(due_date)).days if due_date is not None else 0
+        overdue = status == "open" and due_date is not None and days_past > 0
         invoices.append(dict(row, is_overdue=overdue))
         amount = row["amount_cents"]
+        if status == "open":
+            if not overdue:
+                aging["current_cents"] += amount
+            elif days_past <= 30:
+                aging["days_1_30_cents"] += amount
+            elif days_past <= 60:
+                aging["days_31_60_cents"] += amount
+            else:
+                aging["days_61_plus_cents"] += amount
         if overdue:
             summary["overdue_cents"] += amount
 
@@ -108,6 +125,7 @@ def build_report(rows, as_of="2026-12-31"):
 
     return {
         "summary": summary,
+        "aging": aging,
         "by_client": [clients[client] for client in sorted(clients)],
         "invoices": invoices,
     }
