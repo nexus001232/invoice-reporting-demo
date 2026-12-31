@@ -26,6 +26,7 @@ class ReportingTests(unittest.TestCase):
         invalid = (
             ({"amount_cents": True}, "amount_cents"),
             ({"amount_cents": 25.0}, "amount_cents"),
+            ({"amount_cents": 1_000_000_000_001}, "amount_cents"),
             ({"id": ""}, "id"),
             ({"client": "  "}, "client"),
             ({"due_date": "2026-02-29"}, "due_date"),

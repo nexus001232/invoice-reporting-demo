@@ -65,15 +65,16 @@
     .panel { padding: clamp(1rem, 3vw, 1.5rem); margin-top: 1rem; min-width: 0; }
     .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; margin-top: 1.35rem; }
     .kpi { padding: clamp(.8rem, 2vw, 1.2rem); }
-    .kpi-btn {
-      width: 100%; text-align: left; background: none; border: 0; padding: 0; color: inherit;
-      cursor: pointer; font: inherit;
+    .kpi-filter {
+      margin-top: .35rem; padding: .2rem .55rem; min-height: 2.5rem; font-size: .82rem;
+      border: 1px solid var(--line); background: var(--page); color: var(--ink);
+      cursor: pointer; font-weight: 600;
     }
-    .kpi-action { transition: background-color .12s ease; }
-    .kpi-action:hover { background: var(--surface-hover); }
+    .kpi-filter[aria-pressed="true"] { border-color: var(--overdue); color: var(--overdue); }
+    .client-sub { font-size: .8rem; color: var(--muted); margin-top: .15rem; font-variant-numeric: tabular-nums; }
     .kpi dt { color: var(--muted); font-weight: 600; font-size: .88rem; }
     .kpi dd { font-size: clamp(1.12rem, 3vw, 1.9rem); font-weight: 720; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-    .kpi-hint { display: block; margin-top: .2rem; font-size: .78rem; color: var(--muted); }
+    .kpi dd.kpi-action-dd { font-size: .82rem; font-weight: 600; }
     .kpi.overdue dd, .error { color: var(--overdue); }
     .overview { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1rem; }
     .legend { display: flex; gap: 1rem; margin: .5rem 0 .85rem; color: var(--muted); font-size: .875rem; }
@@ -143,12 +144,10 @@
     <dl class="kpis" aria-label="Invoice totals">
       <div class="kpi"><dt>Paid</dt><dd id="paid_cents">—</dd></div>
       <div class="kpi"><dt>Open</dt><dd id="open_cents">—</dd></div>
-      <div class="kpi overdue kpi-action">
-        <button id="overdue-filter-btn" class="kpi-btn" type="button" aria-pressed="false">
-          <dt>Overdue</dt>
-          <dd id="overdue_cents">—</dd>
-          <span class="kpi-hint">Click to filter overdue</span>
-        </button>
+      <div class="kpi overdue">
+        <dt>Overdue</dt>
+        <dd id="overdue_cents">—</dd>
+        <dd class="kpi-action-dd"><button id="overdue-filter-btn" class="kpi-filter" type="button" aria-pressed="false">Filter overdue</button></dd>
       </div>
       <div class="kpi"><dt>Void</dt><dd id="void_count">—</dd></div>
     </dl>
@@ -278,18 +277,19 @@
         const total = document.createElement("strong");
         total.textContent = money(client.total_cents);
         caption.append(name, total);
+        const sub = document.createElement("div");
+        sub.className = "client-sub";
+        sub.textContent = `Paid ${money(client.paid_cents)} · Open ${money(client.open_cents)}`;
         const bar = document.createElement("div");
         bar.className = "bar";
-        bar.setAttribute("role", "img");
-        bar.setAttribute("aria-label", `Paid ${money(client.paid_cents)}, open ${money(client.open_cents)}`);
-        bar.title = bar.getAttribute("aria-label");
+        bar.setAttribute("aria-hidden", "true");
         for (const status of ["paid", "open"]) {
           const segment = document.createElement("span");
           segment.className = status;
           segment.style.width = `${client[status + "_cents"] / maximum * 100}%`;
           bar.append(segment);
         }
-        btn.append(caption, bar);
+        btn.append(caption, sub, bar);
         group.append(btn);
         fragment.append(group);
       }
@@ -326,6 +326,7 @@
       get("filter").value = "";
       selectedClient = "";
       renderInvoices();
+      get("search").focus();
     });
 
     const form = get("invoice-form");

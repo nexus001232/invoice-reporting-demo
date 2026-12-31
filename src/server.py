@@ -45,7 +45,8 @@ class InvoiceHandler(BaseHTTPRequestHandler):
         if len(origins) != 1 or origins[0] != f"http://{host}":
             self._json(403, {"error": "Invalid request origin"})
             return False
-        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        content_types = self.headers.get_all("Content-Type") or []
+        content_type = content_types[0].split(";", 1)[0].strip().lower() if len(content_types) == 1 else ""
         if content_type != "application/json":
             self._json(415, {"error": "Content-Type must be application/json"})
             return False
