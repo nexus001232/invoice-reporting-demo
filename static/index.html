@@ -139,8 +139,8 @@
         <p class="context">As of Dec 31, 2026 · Amounts in USD · Loopback-only session</p>
       </div>
       <div class="header-actions">
-        <label class="button subtle" for="csv-upload" role="button" tabindex="0">Import CSV</label>
-        <input id="csv-upload" type="file" accept=".csv,text/csv" hidden>
+        <button id="csv-upload-btn" class="button subtle" type="button">Import CSV</button>
+        <input id="csv-upload" type="file" accept=".csv,text/csv" hidden aria-label="Import invoices CSV file">
         <a class="button" href="/api/export.csv" download="invoices.csv">Export CSV</a>
       </div>
     </header>
@@ -388,6 +388,7 @@
         submit.disabled = false;
       }
     });
+    get("csv-upload-btn").addEventListener("click", () => get("csv-upload").click());
     get("csv-upload").addEventListener("change", async (event) => {
       const file = event.target.files?.[0];
       if (!file) return;

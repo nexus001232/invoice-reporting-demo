@@ -186,8 +186,9 @@ class InvoiceServer(ThreadingHTTPServer):
 
     def _init_sqlite(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(path), check_same_thread=False)
+        conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS invoices (
@@ -199,7 +200,6 @@ class InvoiceServer(ThreadingHTTPServer):
             )
             """
         )
-        conn.commit()
         return conn
 
     def _load_sqlite_rows(self):
@@ -219,6 +219,8 @@ class InvoiceServer(ThreadingHTTPServer):
 
     def snapshot(self):
         with self._lock:
+            if self._conn is not None:
+                return self._load_sqlite_rows()
             return self._rows.copy()
 
     def add_invoice(self, invoice):
@@ -227,22 +229,39 @@ class InvoiceServer(ThreadingHTTPServer):
     def add_invoices(self, batch):
         """Atomically validate and insert one or more invoices (all-or-nothing)."""
         validate_invoices(batch)
+        added_cents = sum(0 if inv["status"] == "void" else inv["amount_cents"] for inv in batch)
         with self._lock:
+            if self._conn is not None:
+                self._conn.execute("BEGIN IMMEDIATE")
+                try:
+                    count, total = self._conn.execute(
+                        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN status != 'void' THEN amount_cents ELSE 0 END), 0) FROM invoices"
+                    ).fetchone()
+                    if count + len(batch) > MAX_INVOICES:
+                        raise ValueError(f"Invoice limit reached ({MAX_INVOICES})")
+                    if total + added_cents > MAX_TOTAL_CENTS:
+                        raise ValueError("Aggregate invoice total exceeds safe integer precision")
+                    try:
+                        self._conn.executemany(
+                            "INSERT INTO invoices (id, client, amount_cents, status, due_date) VALUES (?, ?, ?, ?, ?)",
+                            [(i["id"], i["client"], i["amount_cents"], i["status"], i["due_date"]) for i in batch],
+                        )
+                    except sqlite3.IntegrityError:
+                        raise ValueError("Duplicate invoice id") from None
+                    self._conn.execute("COMMIT")
+                except Exception:
+                    if self._conn.in_transaction:
+                        self._conn.execute("ROLLBACK")
+                    raise
+                return
             if len(self._rows) + len(batch) > MAX_INVOICES:
                 raise ValueError(f"Invoice limit reached ({MAX_INVOICES})")
             for inv in batch:
                 invoice_id = inv.get("id")
                 if invoice_id is not None and invoice_id in self._ids:
                     raise ValueError(f"Duplicate invoice id: {invoice_id}")
-            added_cents = sum(0 if inv["status"] == "void" else inv["amount_cents"] for inv in batch)
             if self._total_cents + added_cents > MAX_TOTAL_CENTS:
                 raise ValueError("Aggregate invoice total exceeds safe integer precision")
-            if self._conn is not None:
-                with self._conn:
-                    self._conn.executemany(
-                        "INSERT INTO invoices (id, client, amount_cents, status, due_date) VALUES (?, ?, ?, ?, ?)",
-                        [(i["id"], i["client"], i["amount_cents"], i["status"], i["due_date"]) for i in batch],
-                    )
             self._rows.extend(batch)
             for inv in batch:
                 if "id" in inv:

@@ -254,10 +254,10 @@ class InvoiceHTTPTests(unittest.TestCase):
         _, _, rep = self.request("GET", "/api/report")
         self.assertEqual(json.loads(rep)["summary"]["invoice_count"], 8)
 
-        # Valid bulk import including round-tripped formula-escaped client name
+        # Valid bulk import including raw formula-prefixed client name (preserved intact, neutralized on export)
         good_csv = (
             "id,client,amount_cents,status,due_date\n"
-            "IMP-1,'=Formula Corp,1500,open,2027-01-10\n"
+            "IMP-1,=Formula Corp,1500,open,2027-01-10\n"
             "IMP-2,Studio Two,2500,paid,2026-12-15\n"
         )
         status, _, body = self.request("POST", "/api/import.csv", good_csv, csv_headers)
@@ -268,7 +268,13 @@ class InvoiceHTTPTests(unittest.TestCase):
         self.assertEqual(data["summary"]["invoice_count"], 10)
         self.assertEqual(data["invoices"][-2]["client"], "=Formula Corp")
 
-        # Re-export still neutralizes formula prefix
+        # Duplicate headers rejected
+        dup_hdr = "id,id,client,amount_cents,status,due_date\nX,X,A,100,open,2027-01-01\n"
+        status, _, body = self.request("POST", "/api/import.csv", dup_hdr, csv_headers)
+        self.assertEqual(status, 400)
+        self.assertIn("duplicate column", json.loads(body)["error"].lower())
+
+        # Re-export neutralizes formula prefix
         _, _, exported = self.request("GET", "/api/export.csv")
         self.assertIn("'=Formula Corp", exported.decode("utf-8"))
 

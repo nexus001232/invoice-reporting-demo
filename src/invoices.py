@@ -114,36 +114,44 @@ def build_report(rows, as_of="2026-12-31"):
 
 
 def parse_csv(text):
-    """Parse CSV text into validated invoice dicts, reporting 1-based data row numbers on error."""
+    """Parse strict RFC-style CSV text into validated invoice dicts with 1-based row errors."""
     if not isinstance(text, str) or not text.strip():
         raise ValueError("CSV payload is empty")
-    reader = csv.DictReader(io.StringIO(text, newline=""))
-    if not reader.fieldnames or not set(INVOICE_FIELDS).issubset(set(reader.fieldnames)):
-        missing = [f for f in INVOICE_FIELDS if f not in (reader.fieldnames or [])]
+    try:
+        rows_iter = list(csv.reader(io.StringIO(text, newline=""), strict=True))
+    except csv.Error as err:
+        raise ValueError(f"Malformed CSV: {err}") from None
+    if not rows_iter:
+        raise ValueError("CSV payload is empty")
+    header = rows_iter[0]
+    if len(header) != len(set(header)):
+        raise ValueError("CSV contains duplicate column headers")
+    missing = [f for f in INVOICE_FIELDS if f not in header]
+    if missing:
         raise ValueError(f"CSV missing required columns: {', '.join(missing)}")
+    col_idx = {name: i for i, name in enumerate(header)}
     parsed = []
-    for idx, raw in enumerate(reader, start=2):
-        if raw is None or None in raw:
-            raise ValueError(f"Row {idx}: malformed column count")
-        def _clean(val):
-            s = (val or "").strip()
-            if len(s) >= 2 and s[0] == "'" and s[1] in ("=", "+", "-", "@", "\t", "\r"):
-                return s[1:]
-            return s
-        amt_str = _clean(raw.get("amount_cents"))
+    seen_ids = set()
+    for row_num, cells in enumerate(rows_iter[1:], start=2):
+        if len(cells) != len(header):
+            raise ValueError(f"Row {row_num}: expected {len(header)} columns, got {len(cells)}")
+        amt_str = cells[col_idx["amount_cents"]].strip()
         if not re.fullmatch(r"[0-9]+", amt_str):
-            raise ValueError(f"Row {idx}: amount_cents must be a non-negative integer")
+            raise ValueError(f"Row {row_num}: amount_cents must be a non-negative integer")
         row = {
-            "id": _clean(raw.get("id")),
-            "client": _clean(raw.get("client")),
+            "id": cells[col_idx["id"]],
+            "client": cells[col_idx["client"]],
             "amount_cents": int(amt_str),
-            "status": _clean(raw.get("status")).lower(),
-            "due_date": _clean(raw.get("due_date")),
+            "status": cells[col_idx["status"]].strip().lower(),
+            "due_date": cells[col_idx["due_date"]].strip(),
         }
         try:
             validate_invoices([row])
         except ValueError as err:
-            raise ValueError(f"Row {idx}: {err}") from None
+            raise ValueError(f"Row {row_num}: {err}") from None
+        if row["id"] in seen_ids:
+            raise ValueError(f"Row {row_num}: Duplicate invoice id: {row['id']}")
+        seen_ids.add(row["id"])
         parsed.append(row)
     if not parsed:
         raise ValueError("CSV contains no invoice rows")
